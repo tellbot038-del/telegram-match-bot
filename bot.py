@@ -2,7 +2,9 @@ import os, json, sqlite3, asyncio, logging
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import Application, CommandHandler, CallbackQueryHandler, MessageHandler, filters, ContextTypes
 
-TOKEN = os.getenv("TOKEN", "7792854160:AAH68NU2sPbnOmafzomSktQQsQYYhDMHAtg")
+TOKEN = os.getenv("TOKEN")
+if not TOKEN:
+    raise ValueError("TOKEN environment variable is required. Please set your Telegram bot token.")
 ADMIN_ID = int(os.getenv("ADMIN_ID", 458427250))
 
 logging.basicConfig(level=logging.INFO)
