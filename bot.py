@@ -28,10 +28,14 @@ async def start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     conn.execute("INSERT OR IGNORE INTO users VALUES(?,?,?,?)",
                  (user.id, user.username, user.first_name, user.chat_id))
     conn.commit()
+    welcome_msg = f"سلام {user.first_name}! 👋\n\n"
+    welcome_msg += "این ربات برای پیدا کردن علایق مشترک بین دو نفر طراحی شده است.\n\n"
+    welcome_msg += "🎯 با پاسخ دادن به سوالات مختلف، می‌تونید بفهمید چقدر با دوستتون همخوانی دارید!\n\n"
+    welcome_msg += "یکی از گزینه‌های زیر رو انتخاب کنید:"
+    
     kb = [[InlineKeyboardButton("🔗 لینک دعوت", callback_data="invite")],
           [InlineKeyboardButton("🎲 جفت‌سازی تصادفی", callback_data="random")]]
-    await update.message.reply_text("سلام! یکی رو انتخاب کن:",
-                                    reply_markup=InlineKeyboardMarkup(kb))
+    await update.message.reply_text(welcome_msg, reply_markup=InlineKeyboardMarkup(kb))
 
 async def admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ADMIN_ID: return
