@@ -35,6 +35,9 @@ Required environment variables:
   - Created workflow for bot execution
   - Added .gitignore for Python projects
   - Created documentation
+  - Fixed security issue: removed hardcoded token from source code
+  - Added token validation with `.strip()` to handle whitespace
+  - Bot is now running successfully and polling for updates
 
 ## Admin Commands
 When logged in as admin (based on ADMIN_ID):
