@@ -25,8 +25,9 @@ init_db()
 
 async def start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
+    chat_id = update.effective_chat.id
     conn.execute("INSERT OR IGNORE INTO users VALUES(?,?,?,?)",
-                 (user.id, user.username, user.first_name, user.chat_id))
+                 (user.id, user.username, user.first_name, chat_id))
     conn.commit()
     welcome_msg = f"سلام {user.first_name}! 👋\n\n"
     welcome_msg += "این ربات برای پیدا کردن علایق مشترک بین دو نفر طراحی شده است.\n\n"
