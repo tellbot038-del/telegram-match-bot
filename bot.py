@@ -122,8 +122,11 @@ async def check_answers_and_continue(bot, match_id, question_id):
     ).fetchone()
     
     if len(answers) == 2:
-        ans1_selected, ans1_custom = answers[0][1], answers[0][2]
-        ans2_selected, ans2_custom = answers[1][1], answers[1][2]
+        ans1_user, ans1_selected, ans1_custom = answers[0][0], answers[0][1], answers[0][2]
+        ans2_user, ans2_selected, ans2_custom = answers[1][0], answers[1][1], answers[1][2]
+        
+        user1_info = conn.execute("SELECT first_name FROM users WHERE user_id=?", (ans1_user,)).fetchone()
+        user2_info = conn.execute("SELECT first_name FROM users WHERE user_id=?", (ans2_user,)).fetchone()
         
         is_same = False
         if ans1_custom and ans2_custom:
@@ -131,11 +134,40 @@ async def check_answers_and_continue(bot, match_id, question_id):
             if is_same:
                 await bot.send_message(match_info[0], f"🎉 هر دوتون جواب یکسانی نوشتید: \"{ans1_custom}\"")
                 await bot.send_message(match_info[1], f"🎉 هر دوتون جواب یکسانی نوشتید: \"{ans2_custom}\"")
+            else:
+                question_text = conn.execute("SELECT question FROM questions WHERE id=?", (question_id,)).fetchone()[0]
+                report = f"📊 گزارش جواب‌های متفاوت:\n\n"
+                report += f"سوال: {question_text}؟\n\n"
+                report += f"{user1_info[0]}: \"{ans1_custom}\"\n"
+                report += f"{user2_info[0]}: \"{ans2_custom}\""
+                await bot.send_message(ADMIN_ID, report)
         elif ans1_selected is not None and ans2_selected is not None and not ans1_custom and not ans2_custom:
             is_same = ans1_selected == ans2_selected
             if is_same:
                 await bot.send_message(match_info[0], "🎉 هر دوتون گزینه یکسانی انتخاب کردید!")
                 await bot.send_message(match_info[1], "🎉 هر دوتون گزینه یکسانی انتخاب کردید!")
+            else:
+                question_data = conn.execute("SELECT question, options FROM questions WHERE id=?", (question_id,)).fetchone()
+                question_text, options_json = question_data
+                options = json.loads(options_json)
+                report = f"📊 گزارش جواب‌های متفاوت:\n\n"
+                report += f"سوال: {question_text}؟\n\n"
+                report += f"{user1_info[0]}: {options[ans1_selected]}\n"
+                report += f"{user2_info[0]}: {options[ans2_selected]}"
+                await bot.send_message(ADMIN_ID, report)
+        elif (ans1_custom and not ans2_custom) or (not ans1_custom and ans2_custom):
+            question_data = conn.execute("SELECT question, options FROM questions WHERE id=?", (question_id,)).fetchone()
+            question_text, options_json = question_data
+            options = json.loads(options_json)
+            report = f"📊 گزارش جواب‌های متفاوت:\n\n"
+            report += f"سوال: {question_text}؟\n\n"
+            if ans1_custom:
+                report += f"{user1_info[0]}: \"{ans1_custom}\"\n"
+                report += f"{user2_info[0]}: {options[ans2_selected]}"
+            else:
+                report += f"{user1_info[0]}: {options[ans1_selected]}\n"
+                report += f"{user2_info[0]}: \"{ans2_custom}\""
+            await bot.send_message(ADMIN_ID, report)
 
 async def send_next_question(bot, match_id, user1_id, user2_id):
     match = conn.execute("SELECT curr_q FROM matches WHERE id=?", (match_id,)).fetchone()
@@ -153,9 +185,10 @@ async def send_next_question(bot, match_id, user1_id, user2_id):
     q_id, q_text, q_opts = question
     options = json.loads(q_opts)
     
-    kb = [[InlineKeyboardButton(opt, callback_data=f"ans_{match_id}_{q_id}_{i}")]
-          for i, opt in enumerate(options)]
-    kb.append([InlineKeyboardButton("✍️ نوشتن جواب", callback_data=f"custom_{match_id}_{q_id}")])
+    kb = []
+    for i, opt in enumerate(options):
+        kb.append([InlineKeyboardButton(opt, callback_data=f"ans_{match_id}_{q_id}_{i}")])
+    kb.append([InlineKeyboardButton("✍️ نوشتن جواب خودم", callback_data=f"custom_{match_id}_{q_id}")])
     
     await bot.send_message(user1_id, f"❓ {q_text}؟", reply_markup=InlineKeyboardMarkup(kb))
     await bot.send_message(user2_id, f"❓ {q_text}؟", reply_markup=InlineKeyboardMarkup(kb))
