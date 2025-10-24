@@ -19,7 +19,9 @@ def init_db():
         id INTEGER PRIMARY KEY AUTOINCREMENT, user1_id INTEGER, user2_id INTEGER, curr_q INTEGER DEFAULT 1)""")
     conn.execute("""CREATE TABLE IF NOT EXISTS answers(
         id INTEGER PRIMARY KEY AUTOINCREMENT, match_id INTEGER, user_id INTEGER,
-        question_id INTEGER, selected INTEGER)""")
+        question_id INTEGER, selected INTEGER, custom_answer TEXT)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS pending_custom(
+        user_id INTEGER PRIMARY KEY, match_id INTEGER, question_id INTEGER)""")
     conn.commit()
 init_db()
 
@@ -109,6 +111,32 @@ async def msg_u(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     except:
         await update.message.reply_text("❌ خطا.")
 
+async def check_answers_and_continue(bot, match_id, question_id):
+    answers = conn.execute(
+        "SELECT user_id, selected, custom_answer FROM answers WHERE match_id=? AND question_id=?",
+        (match_id, question_id)
+    ).fetchall()
+    
+    match_info = conn.execute(
+        "SELECT user1_id, user2_id FROM matches WHERE id=?", (match_id,)
+    ).fetchone()
+    
+    if len(answers) == 2:
+        ans1_selected, ans1_custom = answers[0][1], answers[0][2]
+        ans2_selected, ans2_custom = answers[1][1], answers[1][2]
+        
+        is_same = False
+        if ans1_custom and ans2_custom:
+            is_same = ans1_custom.strip().lower() == ans2_custom.strip().lower()
+            if is_same:
+                await bot.send_message(match_info[0], f"🎉 هر دوتون جواب یکسانی نوشتید: \"{ans1_custom}\"")
+                await bot.send_message(match_info[1], f"🎉 هر دوتون جواب یکسانی نوشتید: \"{ans2_custom}\"")
+        elif ans1_selected is not None and ans2_selected is not None and not ans1_custom and not ans2_custom:
+            is_same = ans1_selected == ans2_selected
+            if is_same:
+                await bot.send_message(match_info[0], "🎉 هر دوتون گزینه یکسانی انتخاب کردید!")
+                await bot.send_message(match_info[1], "🎉 هر دوتون گزینه یکسانی انتخاب کردید!")
+
 async def send_next_question(bot, match_id, user1_id, user2_id):
     match = conn.execute("SELECT curr_q FROM matches WHERE id=?", (match_id,)).fetchone()
     if not match:
@@ -127,6 +155,7 @@ async def send_next_question(bot, match_id, user1_id, user2_id):
     
     kb = [[InlineKeyboardButton(opt, callback_data=f"ans_{match_id}_{q_id}_{i}")]
           for i, opt in enumerate(options)]
+    kb.append([InlineKeyboardButton("✍️ نوشتن جواب", callback_data=f"custom_{match_id}_{q_id}")])
     
     await bot.send_message(user1_id, f"❓ {q_text}؟", reply_markup=InlineKeyboardMarkup(kb))
     await bot.send_message(user2_id, f"❓ {q_text}؟", reply_markup=InlineKeyboardMarkup(kb))
@@ -145,6 +174,25 @@ async def cb(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     elif q.data == "random":
         await q.edit_message_text("به‌زودی …")
     
+    elif q.data.startswith("custom_"):
+        parts = q.data.split("_")
+        match_id, question_id = int(parts[1]), int(parts[2])
+        user_id = update.effective_user.id
+        
+        existing = conn.execute(
+            "SELECT id FROM answers WHERE match_id=? AND user_id=? AND question_id=?",
+            (match_id, user_id, question_id)
+        ).fetchone()
+        
+        if existing:
+            await q.edit_message_text("✅ شما قبلاً به این سوال جواب دادید!")
+            return
+        
+        conn.execute("INSERT OR REPLACE INTO pending_custom VALUES(?,?,?)",
+                    (user_id, match_id, question_id))
+        conn.commit()
+        await q.edit_message_text("✍️ جواب خودتون رو تایپ کنید و بفرستید:")
+    
     elif q.data.startswith("ans_"):
         parts = q.data.split("_")
         match_id, question_id, selected = int(parts[1]), int(parts[2]), int(parts[3])
@@ -160,8 +208,8 @@ async def cb(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             return
         
         conn.execute(
-            "INSERT INTO answers(match_id, user_id, question_id, selected) VALUES(?,?,?,?)",
-            (match_id, user_id, question_id, selected)
+            "INSERT INTO answers(match_id, user_id, question_id, selected, custom_answer) VALUES(?,?,?,?,?)",
+            (match_id, user_id, question_id, selected, None)
         )
         conn.commit()
         
@@ -173,18 +221,7 @@ async def cb(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         ).fetchone()[0]
         
         if both_answered == 2:
-            answers = conn.execute(
-                "SELECT user_id, selected FROM answers WHERE match_id=? AND question_id=?",
-                (match_id, question_id)
-            ).fetchall()
-            
-            if answers[0][1] == answers[1][1]:
-                match_info = conn.execute(
-                    "SELECT user1_id, user2_id FROM matches WHERE id=?", (match_id,)
-                ).fetchone()
-                
-                await ctx.bot.send_message(match_info[0], "🎉 هر دوتون جواب یکسانی دادید!")
-                await ctx.bot.send_message(match_info[1], "🎉 هر دوتون جواب یکسانی دادید!")
+            await check_answers_and_continue(ctx.bot, match_id, question_id)
             
             next_q_id = conn.execute(
                 "SELECT id FROM questions WHERE id > ? ORDER BY id LIMIT 1", (question_id,)
@@ -207,13 +244,27 @@ async def cb(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                     "SELECT COUNT(DISTINCT question_id) FROM answers WHERE match_id=?", (match_id,)
                 ).fetchone()[0]
                 
-                same = conn.execute(
-                    """SELECT COUNT(*) FROM (
-                        SELECT question_id FROM answers WHERE match_id=? 
-                        GROUP BY question_id 
-                        HAVING COUNT(DISTINCT selected)=1
-                    )""", (match_id,)
-                ).fetchone()[0]
+                same = 0
+                questions_answered = conn.execute(
+                    "SELECT DISTINCT question_id FROM answers WHERE match_id=?", (match_id,)
+                ).fetchall()
+                
+                for (q_id,) in questions_answered:
+                    q_answers = conn.execute(
+                        "SELECT selected, custom_answer FROM answers WHERE match_id=? AND question_id=?",
+                        (match_id, q_id)
+                    ).fetchall()
+                    
+                    if len(q_answers) == 2:
+                        a1_sel, a1_cust = q_answers[0]
+                        a2_sel, a2_cust = q_answers[1]
+                        
+                        if a1_cust and a2_cust:
+                            if a1_cust.strip().lower() == a2_cust.strip().lower():
+                                same += 1
+                        elif a1_sel is not None and a2_sel is not None and not a1_cust and not a2_cust:
+                            if a1_sel == a2_sel:
+                                same += 1
                 
                 percentage = int((same / total) * 100) if total > 0 else 0
                 result_msg = f"🎯 نتیجه نهایی:\n\n"
@@ -224,6 +275,88 @@ async def cb(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                 await ctx.bot.send_message(match_info[0], result_msg)
                 await ctx.bot.send_message(match_info[1], result_msg)
 
+async def handle_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    user_id = update.effective_user.id
+    text = update.message.text
+    
+    pending = conn.execute(
+        "SELECT match_id, question_id FROM pending_custom WHERE user_id=?", (user_id,)
+    ).fetchone()
+    
+    if not pending:
+        return
+    
+    match_id, question_id = pending
+    
+    conn.execute(
+        "INSERT INTO answers(match_id, user_id, question_id, selected, custom_answer) VALUES(?,?,?,?,?)",
+        (match_id, user_id, question_id, None, text)
+    )
+    conn.execute("DELETE FROM pending_custom WHERE user_id=?", (user_id,))
+    conn.commit()
+    
+    await update.message.reply_text(f"✅ جواب شما ثبت شد: \"{text}\"")
+    
+    both_answered = conn.execute(
+        "SELECT COUNT(DISTINCT user_id) FROM answers WHERE match_id=? AND question_id=?",
+        (match_id, question_id)
+    ).fetchone()[0]
+    
+    if both_answered == 2:
+        await check_answers_and_continue(ctx.bot, match_id, question_id)
+        
+        next_q_id = conn.execute(
+            "SELECT id FROM questions WHERE id > ? ORDER BY id LIMIT 1", (question_id,)
+        ).fetchone()
+        
+        if next_q_id:
+            conn.execute("UPDATE matches SET curr_q=? WHERE id=?", (next_q_id[0], match_id))
+            conn.commit()
+            
+            match_info = conn.execute(
+                "SELECT user1_id, user2_id FROM matches WHERE id=?", (match_id,)
+            ).fetchone()
+            await send_next_question(ctx.bot, match_id, match_info[0], match_info[1])
+        else:
+            match_info = conn.execute(
+                "SELECT user1_id, user2_id FROM matches WHERE id=?", (match_id,)
+            ).fetchone()
+            
+            total = conn.execute(
+                "SELECT COUNT(DISTINCT question_id) FROM answers WHERE match_id=?", (match_id,)
+            ).fetchone()[0]
+            
+            same = 0
+            questions_answered = conn.execute(
+                "SELECT DISTINCT question_id FROM answers WHERE match_id=?", (match_id,)
+            ).fetchall()
+            
+            for (q_id,) in questions_answered:
+                q_answers = conn.execute(
+                    "SELECT selected, custom_answer FROM answers WHERE match_id=? AND question_id=?",
+                    (match_id, q_id)
+                ).fetchall()
+                
+                if len(q_answers) == 2:
+                    a1_sel, a1_cust = q_answers[0]
+                    a2_sel, a2_cust = q_answers[1]
+                    
+                    if a1_cust and a2_cust:
+                        if a1_cust.strip().lower() == a2_cust.strip().lower():
+                            same += 1
+                    elif a1_sel is not None and a2_sel is not None and not a1_cust and not a2_cust:
+                        if a1_sel == a2_sel:
+                            same += 1
+            
+            percentage = int((same / total) * 100) if total > 0 else 0
+            result_msg = f"🎯 نتیجه نهایی:\n\n"
+            result_msg += f"تعداد سوالات: {total}\n"
+            result_msg += f"جواب‌های یکسان: {same}\n"
+            result_msg += f"همخوانی: {percentage}%"
+            
+            await ctx.bot.send_message(match_info[0], result_msg)
+            await ctx.bot.send_message(match_info[1], result_msg)
+
 def main():
     app = Application.builder().token(TOKEN).build()
     app.add_handler(CommandHandler("start", start))
@@ -232,6 +365,7 @@ def main():
     app.add_handler(CommandHandler("list_users", list_u))
     app.add_handler(CommandHandler("msg_to_user", msg_u))
     app.add_handler(CallbackQueryHandler(cb))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
     app.run_polling()
 
 if __name__ == "__main__":
