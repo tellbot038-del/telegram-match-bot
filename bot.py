@@ -128,46 +128,43 @@ async def check_answers_and_continue(bot, match_id, question_id):
         user1_info = conn.execute("SELECT first_name FROM users WHERE user_id=?", (ans1_user,)).fetchone()
         user2_info = conn.execute("SELECT first_name FROM users WHERE user_id=?", (ans2_user,)).fetchone()
         
+        question_data = conn.execute("SELECT question, options FROM questions WHERE id=?", (question_id,)).fetchone()
+        question_text, options_json = question_data
+        options = json.loads(options_json)
+        
         is_same = False
+        ans1_text = ""
+        ans2_text = ""
+        
         if ans1_custom and ans2_custom:
             is_same = ans1_custom.strip().lower() == ans2_custom.strip().lower()
+            ans1_text = f"\"{ans1_custom}\""
+            ans2_text = f"\"{ans2_custom}\""
             if is_same:
                 await bot.send_message(match_info[0], f"🎉 هر دوتون جواب یکسانی نوشتید: \"{ans1_custom}\"")
                 await bot.send_message(match_info[1], f"🎉 هر دوتون جواب یکسانی نوشتید: \"{ans2_custom}\"")
-            else:
-                question_text = conn.execute("SELECT question FROM questions WHERE id=?", (question_id,)).fetchone()[0]
-                report = f"📊 گزارش جواب‌های متفاوت:\n\n"
-                report += f"سوال: {question_text}؟\n\n"
-                report += f"{user1_info[0]}: \"{ans1_custom}\"\n"
-                report += f"{user2_info[0]}: \"{ans2_custom}\""
-                await bot.send_message(ADMIN_ID, report)
         elif ans1_selected is not None and ans2_selected is not None and not ans1_custom and not ans2_custom:
             is_same = ans1_selected == ans2_selected
+            ans1_text = options[ans1_selected]
+            ans2_text = options[ans2_selected]
             if is_same:
                 await bot.send_message(match_info[0], "🎉 هر دوتون گزینه یکسانی انتخاب کردید!")
                 await bot.send_message(match_info[1], "🎉 هر دوتون گزینه یکسانی انتخاب کردید!")
-            else:
-                question_data = conn.execute("SELECT question, options FROM questions WHERE id=?", (question_id,)).fetchone()
-                question_text, options_json = question_data
-                options = json.loads(options_json)
-                report = f"📊 گزارش جواب‌های متفاوت:\n\n"
-                report += f"سوال: {question_text}؟\n\n"
-                report += f"{user1_info[0]}: {options[ans1_selected]}\n"
-                report += f"{user2_info[0]}: {options[ans2_selected]}"
-                await bot.send_message(ADMIN_ID, report)
         elif (ans1_custom and not ans2_custom) or (not ans1_custom and ans2_custom):
-            question_data = conn.execute("SELECT question, options FROM questions WHERE id=?", (question_id,)).fetchone()
-            question_text, options_json = question_data
-            options = json.loads(options_json)
-            report = f"📊 گزارش جواب‌های متفاوت:\n\n"
-            report += f"سوال: {question_text}؟\n\n"
             if ans1_custom:
-                report += f"{user1_info[0]}: \"{ans1_custom}\"\n"
-                report += f"{user2_info[0]}: {options[ans2_selected]}"
+                ans1_text = f"\"{ans1_custom}\""
+                ans2_text = options[ans2_selected]
             else:
-                report += f"{user1_info[0]}: {options[ans1_selected]}\n"
-                report += f"{user2_info[0]}: \"{ans2_custom}\""
-            await bot.send_message(ADMIN_ID, report)
+                ans1_text = options[ans1_selected]
+                ans2_text = f"\"{ans2_custom}\""
+        
+        status_emoji = "✅" if is_same else "❌"
+        report = f"{status_emoji} گزارش جواب:\n\n"
+        report += f"سوال: {question_text}؟\n\n"
+        report += f"{user1_info[0]}: {ans1_text}\n"
+        report += f"{user2_info[0]}: {ans2_text}\n\n"
+        report += f"نتیجه: {'یکسان ✅' if is_same else 'متفاوت ❌'}"
+        await bot.send_message(ADMIN_ID, report)
 
 async def send_next_question(bot, match_id, user1_id, user2_id):
     match = conn.execute("SELECT curr_q FROM matches WHERE id=?", (match_id,)).fetchone()
