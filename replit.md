@@ -9,10 +9,10 @@ This is a Persian-language Telegram bot that facilitates user matching with ques
 ## Project Architecture
 - **Language**: Python 3.11
 - **Framework**: python-telegram-bot 20.7
-- **Web Server**: Flask (for Keep-Alive on port 8080)
+- **Web Server**: Flask (for Keep-Alive on port 5000)
 - **Database**: SQLite (bot.db)
 - **Deployment**: Originally configured for Railway, now running on Replit
-- **Keep-Alive**: Flask server on port 8080 for uptime monitoring
+- **Keep-Alive**: Flask server on port 5000 for uptime monitoring
 
 ## Current State
 This project was imported from GitHub and configured to run in the Replit environment on **October 24, 2025**.
@@ -33,11 +33,12 @@ Required environment variables:
 ## Recent Changes
 - **2025-10-25**: Added Keep-Alive functionality
   - Installed Flask for Keep-Alive server
-  - Created keep_alive.py with Flask server on port 8080
+  - Created keep_alive.py with Flask server on port 5000
   - Integrated keep_alive() into bot.py before polling starts
   - Keep-Alive server provides two endpoints: `/` and `/health`
   - Bot and Keep-Alive server run simultaneously in single workflow
-  - Ready for UptimeRobot monitoring on port 8080
+  - Changed from port 8080 to port 5000 for external accessibility
+  - Ready for UptimeRobot monitoring with public URL
 
 - **2025-10-24**: Initial import and Replit environment setup
   - Installed Python 3.11
@@ -60,14 +61,24 @@ When logged in as admin (based on ADMIN_ID):
 - `/start` - Start the bot and get main menu
 
 ## Keep-Alive Server
-The bot includes a Flask-based Keep-Alive server running on port 8080:
+The bot includes a Flask-based Keep-Alive server running on port 5000:
 - **Endpoint `/`**: Returns "Bot is alive!" message
-- **Endpoint `/health`**: Returns JSON health status
+- **Endpoint `/health`**: Returns JSON health status `{"status": "ok", "message": "Telegram bot is running"}`
 - Server runs in a daemon thread alongside the Telegram bot
 - Compatible with UptimeRobot for 24/7 monitoring
+- **Public URL**: Use your Replit dev domain (check REPLIT_DEV_DOMAIN environment variable)
+
+### Setting up UptimeRobot:
+1. Go to [UptimeRobot.com](https://uptimerobot.com) and create an account
+2. Click "Add New Monitor"
+3. Monitor Type: HTTP(s)
+4. Friendly Name: "Telegram Matching Bot"
+5. URL: Use your public Replit URL (e.g., `https://your-repl.username.repl.dev/`)
+6. Monitoring Interval: 5 minutes
+7. Click "Create Monitor"
 
 ## Notes
 - The bot uses SQLite for data persistence
 - Database file (bot.db) is automatically created on first run
 - All text is in Persian (Farsi)
-- Port 8080 is used for Keep-Alive (port 5000 had issues with UptimeRobot)
+- Port 5000 is used for Keep-Alive (the only externally accessible port in Replit)

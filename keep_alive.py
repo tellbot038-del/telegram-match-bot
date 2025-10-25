@@ -17,7 +17,7 @@ def health():
 
 def run():
     try:
-        app.run(host='0.0.0.0', port=8080, debug=False, use_reloader=False)
+        app.run(host='0.0.0.0', port=5000, debug=False, use_reloader=False)
     except Exception as e:
         print(f"❌ Keep-Alive server error: {e}", file=sys.stderr, flush=True)
 
@@ -25,6 +25,6 @@ def keep_alive():
     try:
         t = Thread(target=run, daemon=True)
         t.start()
-        print("✅ Keep-Alive server started on port 8080", flush=True)
+        print("✅ Keep-Alive server started on port 5000", flush=True)
     except Exception as e:
         print(f"❌ Failed to start Keep-Alive server: {e}", file=sys.stderr, flush=True)
