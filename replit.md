@@ -9,8 +9,10 @@ This is a Persian-language Telegram bot that facilitates user matching with ques
 ## Project Architecture
 - **Language**: Python 3.11
 - **Framework**: python-telegram-bot 20.7
+- **Web Server**: Flask (for Keep-Alive on port 8080)
 - **Database**: SQLite (bot.db)
 - **Deployment**: Originally configured for Railway, now running on Replit
+- **Keep-Alive**: Flask server on port 8080 for uptime monitoring
 
 ## Current State
 This project was imported from GitHub and configured to run in the Replit environment on **October 24, 2025**.
@@ -29,6 +31,14 @@ Required environment variables:
 **IMPORTANT**: The bot will not function without a valid Telegram bot token set in the `TOKEN` environment variable.
 
 ## Recent Changes
+- **2025-10-25**: Added Keep-Alive functionality
+  - Installed Flask for Keep-Alive server
+  - Created keep_alive.py with Flask server on port 8080
+  - Integrated keep_alive() into bot.py before polling starts
+  - Keep-Alive server provides two endpoints: `/` and `/health`
+  - Bot and Keep-Alive server run simultaneously in single workflow
+  - Ready for UptimeRobot monitoring on port 8080
+
 - **2025-10-24**: Initial import and Replit environment setup
   - Installed Python 3.11
   - Installed python-telegram-bot dependencies
@@ -49,7 +59,15 @@ When logged in as admin (based on ADMIN_ID):
 ## User Commands
 - `/start` - Start the bot and get main menu
 
+## Keep-Alive Server
+The bot includes a Flask-based Keep-Alive server running on port 8080:
+- **Endpoint `/`**: Returns "Bot is alive!" message
+- **Endpoint `/health`**: Returns JSON health status
+- Server runs in a daemon thread alongside the Telegram bot
+- Compatible with UptimeRobot for 24/7 monitoring
+
 ## Notes
 - The bot uses SQLite for data persistence
 - Database file (bot.db) is automatically created on first run
 - All text is in Persian (Farsi)
+- Port 8080 is used for Keep-Alive (port 5000 had issues with UptimeRobot)

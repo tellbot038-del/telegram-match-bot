@@ -1,6 +1,7 @@
 import os, json, sqlite3, asyncio, logging
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import Application, CommandHandler, CallbackQueryHandler, MessageHandler, filters, ContextTypes
+from keep_alive import keep_alive
 
 TOKEN = os.getenv("TOKEN", "").strip()
 if not TOKEN:
@@ -388,6 +389,7 @@ async def handle_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             await ctx.bot.send_message(match_info[1], result_msg)
 
 def main():
+    keep_alive()
     app = Application.builder().token(TOKEN).build()
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("admin", admin))
