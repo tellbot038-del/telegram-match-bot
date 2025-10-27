@@ -8,6 +8,7 @@ TOKEN = os.getenv("TOKEN", "").strip()
 if not TOKEN:
     raise ValueError("TOKEN environment variable is required. Please set your Telegram bot token.")
 ADMIN_ID = int(os.getenv("ADMIN_ID", 458427250))
+AI_USER_ID = 999999999  # شناسه ثابت برای هوش مصنوعی
 
 logging.basicConfig(level=logging.INFO)
 conn = sqlite3.connect("bot.db", check_same_thread=False)
@@ -27,6 +28,11 @@ def init_db():
         question_id INTEGER, selected INTEGER, custom_answer TEXT)""")
     conn.execute("""CREATE TABLE IF NOT EXISTS pending_custom(
         user_id INTEGER PRIMARY KEY, match_id INTEGER, question_id INTEGER)""")
+    conn.commit()
+    
+    # ثبت کاربر هوش مصنوعی
+    conn.execute("INSERT OR IGNORE INTO users VALUES(?,?,?,?)",
+                 (AI_USER_ID, "AI_Assistant", "🤖 هوش مصنوعی", 0))
     conn.commit()
 init_db()
 
@@ -82,6 +88,7 @@ async def start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     welcome_msg += "یکی از گزینه‌های زیر رو انتخاب کنید:"
     
     kb = [[InlineKeyboardButton("🔗 لینک دعوت", callback_data="invite")],
+          [InlineKeyboardButton("🤖 دعوت هوش مصنوعی", callback_data="invite_ai")],
           [InlineKeyboardButton("🎲 جفت‌سازی تصادفی", callback_data="random")]]
     await update.message.reply_text(welcome_msg, reply_markup=InlineKeyboardMarkup(kb))
 
@@ -231,6 +238,12 @@ async def msg_u(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     except:
         await update.message.reply_text("❌ خطا.")
 
+async def generate_ai_answer(question_text, options):
+    """تولید پاسخ تصادفی هوش مصنوعی"""
+    import random
+    # هوش مصنوعی به صورت تصادفی یکی از گزینه‌ها رو انتخاب می‌کنه
+    return random.randint(0, len(options) - 1)
+
 async def check_answers_and_continue(bot, match_id, question_id):
     answers = conn.execute(
         "SELECT user_id, selected, custom_answer FROM answers WHERE match_id=? AND question_id=?",
@@ -286,6 +299,40 @@ async def check_answers_and_continue(bot, match_id, question_id):
         report += f"نتیجه: {'یکسان ✅' if is_same else 'متفاوت ❌'}"
         await bot.send_message(ADMIN_ID, report)
 
+async def send_next_question_with_ai(bot, match_id, user_id):
+    """ارسال سوال و پاسخ خودکار هوش مصنوعی"""
+    match = conn.execute("SELECT curr_q FROM matches WHERE id=?", (match_id,)).fetchone()
+    if not match:
+        return
+    
+    curr_q = match[0]
+    question = conn.execute("SELECT id, question, options FROM questions WHERE id=?", (curr_q,)).fetchone()
+    
+    if not question:
+        await bot.send_message(user_id, "❌ هنوز سوالی اضافه نشده. لطفاً از ادمین بخواهید سوالات رو اضافه کنه.")
+        return
+    
+    q_id, q_text, q_opts = question
+    options = json.loads(q_opts)
+    
+    # ارسال سوال به کاربر
+    kb = []
+    for i, opt in enumerate(options):
+        kb.append([InlineKeyboardButton(opt, callback_data=f"ans_{match_id}_{q_id}_{i}")])
+    kb.append([InlineKeyboardButton("✍️ نوشتن جواب خودم", callback_data=f"custom_{match_id}_{q_id}")])
+    
+    await bot.send_message(user_id, f"❓ {q_text}؟", reply_markup=InlineKeyboardMarkup(kb))
+    
+    # هوش مصنوعی به صورت خودکار جواب می‌ده
+    ai_answer = await generate_ai_answer(q_text, options)
+    conn.execute(
+        "INSERT INTO answers(match_id, user_id, question_id, selected, custom_answer) VALUES(?,?,?,?,?)",
+        (match_id, AI_USER_ID, q_id, ai_answer, None)
+    )
+    conn.commit()
+    
+    await bot.send_message(user_id, f"🤖 هوش مصنوعی پاسخ داد: {options[ai_answer]}")
+
 async def send_next_question(bot, match_id, user1_id, user2_id):
     match = conn.execute("SELECT curr_q FROM matches WHERE id=?", (match_id,)).fetchone()
     if not match:
@@ -320,6 +367,35 @@ async def cb(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         msg = f"🔗 لینک دعوت شما:\n\n{invite_link}\n\n"
         msg += "این لینک رو برای دوستتون بفرستید تا با هم جفت بشید و سوالات رو جواب بدید!"
         await q.edit_message_text(msg)
+    
+    elif q.data == "invite_ai":
+        user_id = update.effective_user.id
+        user = update.effective_user
+        
+        # بررسی جفت شدن قبلی با AI
+        existing = conn.execute(
+            "SELECT id FROM matches WHERE (user1_id=? AND user2_id=?) OR (user1_id=? AND user2_id=?)",
+            (user_id, AI_USER_ID, AI_USER_ID, user_id)
+        ).fetchone()
+        
+        if existing:
+            await q.edit_message_text("✅ شما قبلاً با هوش مصنوعی جفت شدید!")
+            return
+        
+        # ایجاد جفت جدید
+        cursor = conn.execute("INSERT INTO matches(user1_id, user2_id, curr_q) VALUES(?,?,1)",
+                             (user_id, AI_USER_ID))
+        conn.commit()
+        match_id = cursor.lastrowid
+        
+        await q.edit_message_text(
+            "✅ شما با هوش مصنوعی جفت شدید! 🤖\n\n"
+            "الان سوالات رو براتون می‌فرستم. هوش مصنوعی به صورت خودکار جواب می‌ده!"
+        )
+        
+        # شروع ارسال سوالات
+        await send_next_question_with_ai(ctx.bot, match_id, user_id)
+        return
     
     elif q.data == "random":
         await q.edit_message_text("به‌زودی …")
@@ -384,7 +460,14 @@ async def cb(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                 match_info = conn.execute(
                     "SELECT user1_id, user2_id FROM matches WHERE id=?", (match_id,)
                 ).fetchone()
-                await send_next_question(ctx.bot, match_id, match_info[0], match_info[1])
+                
+                # بررسی اینکه آیا یکی از طرفین AI هست
+                if match_info[1] == AI_USER_ID:
+                    await send_next_question_with_ai(ctx.bot, match_id, match_info[0])
+                elif match_info[0] == AI_USER_ID:
+                    await send_next_question_with_ai(ctx.bot, match_id, match_info[1])
+                else:
+                    await send_next_question(ctx.bot, match_id, match_info[0], match_info[1])
             else:
                 match_info = conn.execute(
                     "SELECT user1_id, user2_id FROM matches WHERE id=?", (match_id,)
