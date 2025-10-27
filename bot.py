@@ -1,3 +1,4 @@
+
 import os, json, sqlite3, asyncio, logging
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, KeyboardButton, ReplyKeyboardRemove
 from telegram.ext import Application, CommandHandler, CallbackQueryHandler, MessageHandler, filters, ContextTypes, ConversationHandler
@@ -110,7 +111,6 @@ async def add_q(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     conn.commit()
     await update.message.reply_text("✅ سوال اضافه شد.")
 
-# New handlers for keyboard buttons
 async def handle_add_question(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ADMIN_ID: return ConversationHandler.END
     await update.message.reply_text(
@@ -511,7 +511,6 @@ def main():
     keep_alive()
     app = Application.builder().token(TOKEN).build()
     
-    # Conversation handler for adding questions
     add_question_conv = ConversationHandler(
         entry_points=[MessageHandler(filters.Regex("^➕ افزودن سوال$"), handle_add_question)],
         states={
@@ -521,7 +520,6 @@ def main():
         fallbacks=[CommandHandler("cancel", cancel_conversation)],
     )
     
-    # Conversation handler for messaging users
     msg_user_conv = ConversationHandler(
         entry_points=[MessageHandler(filters.Regex("^✉️ پیام به کاربر$"), handle_msg_to_user)],
         states={
@@ -546,8 +544,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-</old_str>
-
-if __name__ == "__main__":
-    main()
-  
