@@ -543,6 +543,9 @@ def main():
     app.add_handler(CallbackQueryHandler(cb))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
     app.run_polling()
+
+if __name__ == "__main__":
+    main()
 </old_str>
 
 if __name__ == "__main__":
