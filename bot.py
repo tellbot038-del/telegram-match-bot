@@ -1,6 +1,6 @@
 import os, json, sqlite3, asyncio, logging
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
-from telegram.ext import Application, CommandHandler, CallbackQueryHandler, MessageHandler, filters, ContextTypes
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, KeyboardButton, ReplyKeyboardRemove
+from telegram.ext import Application, CommandHandler, CallbackQueryHandler, MessageHandler, filters, ContextTypes, ConversationHandler
 from keep_alive import keep_alive
 
 TOKEN = os.getenv("TOKEN", "").strip()
@@ -10,6 +10,9 @@ ADMIN_ID = int(os.getenv("ADMIN_ID", 458427250))
 
 logging.basicConfig(level=logging.INFO)
 conn = sqlite3.connect("bot.db", check_same_thread=False)
+
+# Conversation states
+WAITING_QUESTION, WAITING_OPTIONS, WAITING_MSG_USER_ID, WAITING_MSG_TEXT = range(4)
 
 def init_db():
     conn.execute("""CREATE TABLE IF NOT EXISTS users(
@@ -81,9 +84,19 @@ async def start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
           [InlineKeyboardButton("🎲 جفت‌سازی تصادفی", callback_data="random")]]
     await update.message.reply_text(welcome_msg, reply_markup=InlineKeyboardMarkup(kb))
 
+def get_admin_keyboard():
+    keyboard = [
+        [KeyboardButton("➕ افزودن سوال"), KeyboardButton("👥 لیست کاربران")],
+        [KeyboardButton("✉️ پیام به کاربر"), KeyboardButton("❌ بستن منو")]
+    ]
+    return ReplyKeyboardMarkup(keyboard, resize_keyboard=True)
+
 async def admin(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ADMIN_ID: return
-    await update.message.reply_text("پنل ادمین:\n/add_question\n/del_question\n/list_users\n/msg_to_user ID TEXT")
+    await update.message.reply_text(
+        "🔧 پنل مدیریت:\n\nیکی از گزینه‌های زیر را انتخاب کنید:",
+        reply_markup=get_admin_keyboard()
+    )
 
 async def add_q(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ADMIN_ID: return
@@ -96,6 +109,112 @@ async def add_q(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     conn.execute("INSERT INTO questions(question,options) VALUES(?,?)", (q, opts))
     conn.commit()
     await update.message.reply_text("✅ سوال اضافه شد.")
+
+# New handlers for keyboard buttons
+async def handle_add_question(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ADMIN_ID: return ConversationHandler.END
+    await update.message.reply_text(
+        "📝 لطفاً سوال خود را بنویسید:\n\n"
+        "مثال: غذای مورد علاقت چیه؟",
+        reply_markup=ReplyKeyboardRemove()
+    )
+    return WAITING_QUESTION
+
+async def receive_question(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ADMIN_ID: return ConversationHandler.END
+    ctx.user_data['new_question'] = update.message.text
+    await update.message.reply_text(
+        "✅ سوال دریافت شد!\n\n"
+        "حالا گزینه‌ها را بنویسید (با | جدا کنید):\n\n"
+        "مثال: پیتزا|کباب|غذای دریایی|سالاد"
+    )
+    return WAITING_OPTIONS
+
+async def receive_options(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ADMIN_ID: return ConversationHandler.END
+    question = ctx.user_data.get('new_question')
+    options = update.message.text.split("|")
+    
+    if len(options) < 2:
+        await update.message.reply_text("❌ حداقل ۲ گزینه وارد کنید!")
+        return WAITING_OPTIONS
+    
+    opts_json = json.dumps(options)
+    conn.execute("INSERT INTO questions(question,options) VALUES(?,?)", (question, opts_json))
+    conn.commit()
+    
+    await update.message.reply_text(
+        f"✅ سوال با موفقیت اضافه شد!\n\n"
+        f"سوال: {question}؟\n"
+        f"گزینه‌ها: {', '.join(options)}",
+        reply_markup=get_admin_keyboard()
+    )
+    return ConversationHandler.END
+
+async def handle_list_users(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ADMIN_ID: return
+    rows = conn.execute("SELECT user_id,username,first_name FROM users").fetchall()
+    if not rows:
+        await update.message.reply_text("📭 هنوز کاربری ثبت نشده است.")
+        return
+    
+    msg = "👥 لیست کاربران:\n\n"
+    for r in rows:
+        msg += f"🆔 {r[0]}\n"
+        msg += f"👤 {r[2]}\n"
+        msg += f"📱 @{r[1] or 'بدون یوزرنیم'}\n\n"
+    await update.message.reply_text(msg)
+
+async def handle_msg_to_user(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ADMIN_ID: return ConversationHandler.END
+    await update.message.reply_text(
+        "🆔 لطفاً ID کاربر را وارد کنید:",
+        reply_markup=ReplyKeyboardRemove()
+    )
+    return WAITING_MSG_USER_ID
+
+async def receive_user_id(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ADMIN_ID: return ConversationHandler.END
+    try:
+        user_id = int(update.message.text)
+        ctx.user_data['target_user_id'] = user_id
+        await update.message.reply_text("📝 حالا پیام خود را بنویسید:")
+        return WAITING_MSG_TEXT
+    except ValueError:
+        await update.message.reply_text("❌ ID باید عدد باشد! دوباره تلاش کنید:")
+        return WAITING_MSG_USER_ID
+
+async def receive_message_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ADMIN_ID: return ConversationHandler.END
+    target_id = ctx.user_data.get('target_user_id')
+    message_text = update.message.text
+    
+    try:
+        await ctx.bot.send_message(target_id, f"📨 پیام از ادمین:\n\n{message_text}")
+        await update.message.reply_text(
+            "✅ پیام با موفقیت ارسال شد!",
+            reply_markup=get_admin_keyboard()
+        )
+    except Exception as e:
+        await update.message.reply_text(
+            f"❌ خطا در ارسال پیام:\n{str(e)}",
+            reply_markup=get_admin_keyboard()
+        )
+    return ConversationHandler.END
+
+async def handle_close_menu(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ADMIN_ID: return
+    await update.message.reply_text(
+        "✅ منو بسته شد.",
+        reply_markup=ReplyKeyboardRemove()
+    )
+
+async def cancel_conversation(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(
+        "❌ عملیات لغو شد.",
+        reply_markup=get_admin_keyboard() if update.effective_user.id == ADMIN_ID else ReplyKeyboardRemove()
+    )
+    return ConversationHandler.END
 
 async def list_u(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if update.effective_user.id != ADMIN_ID: return
@@ -391,14 +510,40 @@ async def handle_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 def main():
     keep_alive()
     app = Application.builder().token(TOKEN).build()
+    
+    # Conversation handler for adding questions
+    add_question_conv = ConversationHandler(
+        entry_points=[MessageHandler(filters.Regex("^➕ افزودن سوال$"), handle_add_question)],
+        states={
+            WAITING_QUESTION: [MessageHandler(filters.TEXT & ~filters.COMMAND, receive_question)],
+            WAITING_OPTIONS: [MessageHandler(filters.TEXT & ~filters.COMMAND, receive_options)],
+        },
+        fallbacks=[CommandHandler("cancel", cancel_conversation)],
+    )
+    
+    # Conversation handler for messaging users
+    msg_user_conv = ConversationHandler(
+        entry_points=[MessageHandler(filters.Regex("^✉️ پیام به کاربر$"), handle_msg_to_user)],
+        states={
+            WAITING_MSG_USER_ID: [MessageHandler(filters.TEXT & ~filters.COMMAND, receive_user_id)],
+            WAITING_MSG_TEXT: [MessageHandler(filters.TEXT & ~filters.COMMAND, receive_message_text)],
+        },
+        fallbacks=[CommandHandler("cancel", cancel_conversation)],
+    )
+    
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("admin", admin))
     app.add_handler(CommandHandler("add_question", add_q))
     app.add_handler(CommandHandler("list_users", list_u))
     app.add_handler(CommandHandler("msg_to_user", msg_u))
+    app.add_handler(add_question_conv)
+    app.add_handler(msg_user_conv)
+    app.add_handler(MessageHandler(filters.Regex("^👥 لیست کاربران$"), handle_list_users))
+    app.add_handler(MessageHandler(filters.Regex("^❌ بستن منو$"), handle_close_menu))
     app.add_handler(CallbackQueryHandler(cb))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
     app.run_polling()
+</old_str>
 
 if __name__ == "__main__":
     main()
